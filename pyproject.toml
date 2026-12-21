@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "clipper-auto-uploader"
+version = "0.1.0"
+description = "Hybrid Python + Playwright auto-uploader for YouTube Shorts, TikTok, Instagram Reels (MBS), and Facebook Reels"
+requires-python = ">=3.11"
+dependencies = [
+    "playwright>=1.50",
+    "pyyaml>=6.0",
+    "rich>=13.9",
+]
+
+[project.scripts]
+auto-upload = "uploader.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

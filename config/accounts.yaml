@@ -1,0 +1,88 @@
+# Konfigurasi akun & URL upload untuk Detik Live dan Ruang Dengar.
+# Bot membaca file `<nama_video>_post.txt` hasil clipper secara langsung tanpa langkah AI tambahan.
+
+defaults:
+  timezone: "Asia/Jakarta"
+  browser_channel: "chrome"
+  whisper_python: "~/.editorial-raea/venv/bin/python"
+  whisper_model: "small"
+  whisper_language: "id"
+  archive_after_all_done: true
+  youtube:
+    max_title_length: 100
+    force_empty_description: true
+    made_for_kids: false
+  tiktok:
+    min_hashtags: 3
+    max_hashtags: 6
+  instagram:
+    min_hashtags: 3
+    max_hashtags: 8
+  facebook:
+    min_hashtags: 3
+    max_hashtags: 8
+    # Pilihan: "mbs" (Meta Business Suite - khusus pilih FB Page) atau "facebook_web" (facebook.com/reels/create)
+    upload_via: "facebook_web"
+
+accounts:
+  detik-live:
+    display_name: "Detik Live"
+    chrome_profile_dir: ".chrome-profiles/detik-live"
+    source_chrome_profile: "Profile 1"
+    queue_dir: "queue/detik-live"
+    uploaded_dir: "uploaded/detik-live"
+    persona:
+      niche: "gaming, live stream, reaksi kocak, horor, hiburan viral Indonesia"
+      tone: "santai, ekspresif, punchy, natural bahasa Indonesia sehari-hari, tanpa clickbait murahan"
+      default_hashtags:
+        tiktok: ["#detiklive", "#gamingindonesia", "#clipper", "#fyp"]
+        instagram: ["#detiklive", "#reelsindonesia", "#gamingindonesia", "#clips", "#ngakak"]
+        facebook: ["#detiklive", "#fbreels", "#gamingindonesia", "#reels", "#lucu"]
+      banned_words: []
+    urls:
+      youtube_studio: "https://studio.youtube.com/channel/UCmAtTSpFFnlBbFfe4O19TKg/videos/upload?filter=%5B%5D&sort=%7B%22columnType%22%3A%22date%22%2C%22sortOrder%22%3A%22DESCENDING%22%7D"
+      tiktok_studio: "https://www.tiktok.com/tiktokstudio/upload?from=webapp&lang=en&tab=video"
+      # Exact MBS Home URL milik Detik Live (klik "Create reel" -> true 9:16 Reels composer, bukan Feed Post 4:5)
+      instagram_mbs: "https://business.facebook.com/latest/home?asset_id=1518429948019093&business_id=3081890028824198&ir_qe_exposed=1"
+      instagram_mbs_composer: "https://business.facebook.com/latest/composer?asset_id=1518429948019093&business_id=3081890028824198"
+      facebook_reels: "https://www.facebook.com/professional_dashboard/"
+      facebook_home: "https://www.facebook.com/"
+    platform_hints:
+      youtube_channel_name: "Detik Live"
+      youtube_channel_id: "UCmAtTSpFFnlBbFfe4O19TKg"
+      tiktok_handle: ""
+      instagram_handle: "detiklive.id"
+      instagram_only_mbs: true
+      facebook_page_name: "Detik Live"
+      facebook_upload_via: "facebook_web"
+
+  ruang-dengar:
+    display_name: "Ruang Dengar"
+    chrome_profile_dir: ".chrome-profiles/ruang-dengar"
+    source_chrome_profile: "Default"
+    queue_dir: "queue/ruang-dengar"
+    uploaded_dir: "uploaded/ruang-dengar"
+    persona:
+      niche: "podcast, obrolan santai, komedi, insight kehidupan & cerita menarik Indonesia"
+      tone: "hangat, tajam, bikin penasaran, relatable, natural bahasa Indonesia (tanpa gaya promosi berlebihan)"
+      default_hashtags:
+        tiktok: ["#ruangdengar", "#podcastindonesia", "#clipper", "#fyp"]
+        instagram: ["#ruangdengar", "#reelsindonesia", "#podcastindonesia", "#ngobrol", "#insight"]
+        facebook: ["#ruangdengar", "#fbreels", "#podcastindonesia", "#reels", "#obrolan"]
+      banned_words: []
+    urls:
+      youtube_studio: "https://studio.youtube.com/channel/UCkStffomXKGx4cL_ENi1_ww/videos/short?filter=%5B%5D&sort=%7B%22columnType%22%3A%22date%22%2C%22sortOrder%22%3A%22DESCENDING%22%7D"
+      tiktok_studio: "https://www.tiktok.com/tiktokstudio/upload?from=webapp&lang=en&tab=video"
+      # Exact MBS Home URL milik Ruang Dengar (klik "Create reel" -> true 9:16 Reels composer, bukan Feed Post 4:5)
+      instagram_mbs: "https://business.facebook.com/latest/home?asset_id=1603297099525626&business_id=2405111573658782&ir_qe_exposed=1"
+      instagram_mbs_composer: "https://business.facebook.com/latest/composer?asset_id=1603297099525626&business_id=2405111573658782&ir_qe_exposed=1&context_ref=HOME&nav_ref=internal_nav&ref=biz_web_home_create_post"
+      facebook_reels: "https://www.facebook.com/professional_dashboard/"
+      facebook_scheduled: "https://www.facebook.com/professional_dashboard/content/content_library/?filter=SCHEDULED"
+    platform_hints:
+      youtube_channel_name: "Ruang Dengar"
+      youtube_channel_id: "UCkStffomXKGx4cL_ENi1_ww"
+      tiktok_handle: ""
+      instagram_handle: ""
+      instagram_only_mbs: true
+      facebook_page_name: "Ruang Dengar"
+      facebook_upload_via: "facebook_web"

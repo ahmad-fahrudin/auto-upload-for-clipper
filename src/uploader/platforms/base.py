@@ -1,0 +1,266 @@
+"""Shared helpers for Playwright platform uploaders."""
+
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Iterable
+
+from playwright.sync_api import Locator, Page
+from rich.console import Console
+
+from uploader.config import AccountConfig
+
+console = Console()
+
+CHALLENGE_URL_PATTERNS = (
+    "accounts.google.com/signin",
+    "accounts.google.com/v3/signin",
+    "accounts.google.com/challenge",
+    "tiktok.com/login",
+    "facebook.com/login",
+    "facebook.com/checkpoint",
+    "business.facebook.com/business/loginpage",
+    "instagram.com/accounts/login",
+    "two_step_verification",
+)
+
+CHALLENGE_TEXT_PATTERNS = re.compile(
+    r"(captcha|verify you are human|verifikasi bahwa anda manusia|"
+    r"security check|pemeriksaan keamanan|unusual activity|aktivitas tidak biasa|"
+    r"enter the code|masukkan kode|two-factor|autentikasi dua faktor)",
+    re.IGNORECASE,
+)
+
+
+@dataclass
+class UploadRequest:
+    account: AccountConfig
+    video_path: Path
+    metadata: dict[str, Any]
+    mode: str  # "schedule" | "publish" | "draft"
+    scheduled_at: datetime | None
+    dry_run: bool
+    logs_dir: Path
+
+
+@dataclass
+class UploadResult:
+    success: bool
+    detail: str = ""
+    screenshot: str | None = None
+
+
+def save_screenshot(
+    page: Page,
+    logs_dir: Path,
+    account_key: str,
+    platform: str,
+    tag: str,
+) -> Path:
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    path = logs_dir / f"{ts}_{account_key}_{platform}_{tag}.png"
+    try:
+        page.screenshot(path=str(path), full_page=False)
+    except Exception as exc:
+        console.print(f"[yellow]Gagal menyimpan screenshot: {exc}[/yellow]")
+    return path
+
+
+def pause_for_user(
+    page: Page,
+    req: UploadRequest,
+    platform: str,
+    reason: str,
+    tag: str = "pause",
+) -> Path:
+    """Save screenshot and pause so the user can handle popups/CAPTCHA/UI changes manually."""
+    shot = save_screenshot(page, req.logs_dir, req.account.key, platform, tag)
+    console.print(
+        f"\n[bold yellow]PAUSE [{platform.upper()}][/bold yellow]: {reason}\n"
+        f"Screenshot disimpan: [dim]{shot}[/dim]\n"
+        "Silakan selesaikan/cek langsung di jendela Chrome yang terbuka."
+    )
+    try:
+        input("Tekan Enter di terminal kalau sudah beres dan siap lanjut... ")
+    except EOFError:
+        pass
+    return shot
+
+
+def check_login_or_challenge(page: Page, req: UploadRequest, platform: str) -> None:
+    """Never bypass CAPTCHA/login gates — pause and let the user handle them directly."""
+    url_lower = (page.url or "").lower()
+    if any(pat in url_lower for pat in CHALLENGE_URL_PATTERNS):
+        pause_for_user(
+            page,
+            req,
+            platform,
+            f"Terdeteksi halaman login / verifikasi keamanan ({page.url}).",
+            tag="login_or_challenge",
+        )
+        return
+
+    try:
+        body_text = page.locator("body").inner_text(timeout=3000)[:3000]
+    except Exception:
+        body_text = ""
+
+    if CHALLENGE_TEXT_PATTERNS.search(body_text):
+        pause_for_user(
+            page,
+            req,
+            platform,
+            "Terdeteksi CAPTCHA / verifikasi keamanan di halaman.",
+            tag="challenge",
+        )
+
+
+def first_visible(page: Page, selectors: Iterable[str], timeout_ms: int = 12000) -> Locator | None:
+    deadline = time.monotonic() + (timeout_ms / 1000.0)
+    sel_list = list(selectors)
+    while time.monotonic() < deadline:
+        for sel in sel_list:
+            loc = page.locator(sel).first
+            try:
+                if loc.is_visible(timeout=250):
+                    return loc
+            except Exception:
+                continue
+        page.wait_for_timeout(300)
+    return None
+
+
+def click_first_visible(page: Page, selectors: Iterable[str], timeout_ms: int = 10000) -> bool:
+    loc = first_visible(page, selectors, timeout_ms=timeout_ms)
+    if loc is None:
+        return False
+    loc.click()
+    return True
+
+
+def fill_contenteditable(loc: Locator, text: str) -> None:
+    loc.click()
+    loc.press("Control+a")
+    loc.press("Backspace")
+    if text:
+        loc.page.keyboard.insert_text(text)
+
+
+def dismiss_autocomplete_popup(page: Page) -> None:
+    """Close hashtag/mention autocomplete popups so they never block Next/Post buttons."""
+    try:
+        page.wait_for_timeout(300)
+        page.keyboard.press("Escape")
+        page.evaluate("() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }")
+        page.wait_for_timeout(200)
+    except Exception:
+        pass
+
+
+def wait_for_file_input(page: Page, timeout_ms: int = 15000) -> Locator | None:
+    deadline = time.monotonic() + (timeout_ms / 1000.0)
+    while time.monotonic() < deadline:
+        loc = page.locator('input[type="file"]').first
+        try:
+            if loc.count() > 0:
+                return loc
+        except Exception:
+            pass
+        page.wait_for_timeout(300)
+    return None
+
+
+def format_date_human(dt: datetime) -> str:
+    return dt.strftime("%Y-%m-%d %H:%M")
+
+
+ID_MONTHS = ("", "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
+EN_MONTHS = ("", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def format_date_id(dt: datetime) -> str:
+    return f"{dt.day} {ID_MONTHS[dt.month]} {dt.year}"
+
+
+def format_date_en(dt: datetime) -> str:
+    return f"{EN_MONTHS[dt.month]} {dt.day}, {dt.year}"
+
+
+def format_time_12h(dt: datetime) -> str:
+    hour = dt.hour % 12 or 12
+    ampm = "AM" if dt.hour < 12 else "PM"
+    return f"{hour}:{dt.minute:02d} {ampm}"
+
+
+def is_locator_disabled(loc: Locator) -> bool:
+    try:
+        return bool(loc.evaluate("""el => {
+            if (el.disabled) return true;
+            if (el.getAttribute('aria-disabled') === 'true') return true;
+            let p = el.parentElement;
+            for (let i = 0; i < 2 && p; i++, p = p.parentElement) {
+                if (p.getAttribute('aria-disabled') === 'true') return true;
+            }
+            return false;
+        }"""))
+    except Exception:
+        return True
+
+
+def wait_until_enabled(
+    page: Page,
+    selectors: Iterable[str],
+    timeout_ms: int = 420_000,
+    label: str = "tombol",
+) -> Locator | None:
+    """Wait until a matching button is visible AND truly enabled (upload complete)."""
+    deadline = time.monotonic() + (timeout_ms / 1000.0)
+    sel_list = list(selectors)
+    last_log = 0.0
+    while time.monotonic() < deadline:
+        for sel in sel_list:
+            loc = page.locator(sel).first
+            try:
+                if loc.is_visible(timeout=200) and not is_locator_disabled(loc):
+                    return loc
+            except Exception:
+                continue
+        now = time.monotonic()
+        if now - last_log > 20.0:
+            console.print(f"[dim]Menunggu {label} aktif (upload masih berjalan)...[/dim]")
+            last_log = now
+        page.wait_for_timeout(1000)
+    return None
+
+
+def pause_or_fail_noninteractive(
+    page: Page,
+    req: UploadRequest,
+    platform: str,
+    reason: str,
+    tag: str = "pause",
+) -> Path:
+    """Never silently proceed past an unverified Schedule/submit when running without stdin."""
+    import sys
+    shot = save_screenshot(page, req.logs_dir, req.account.key, platform, tag)
+    if not sys.stdin.isatty():
+        raise RuntimeError(f"[{platform.upper()}] {reason} (screenshot: {shot})")
+    console.print(
+        f"\n[bold yellow]PAUSE [{platform.upper()}][/bold yellow]: {reason}\n"
+        f"Screenshot disimpan: [dim]{shot}[/dim]\n"
+        "Silakan selesaikan/cek langsung di jendela Chrome yang terbuka."
+    )
+    input("Tekan Enter di terminal kalau sudah beres dan siap lanjut... ")
+    return shot
+
+
+class BaseUploader:
+    platform: str = "base"
+
+    def upload(self, page: Page, req: UploadRequest) -> UploadResult:
+        raise NotImplementedError

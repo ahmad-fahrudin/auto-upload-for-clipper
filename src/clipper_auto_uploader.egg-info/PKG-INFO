@@ -1,0 +1,8 @@
+Metadata-Version: 2.4
+Name: clipper-auto-uploader
+Version: 0.1.0
+Summary: Hybrid Python + Playwright auto-uploader for YouTube Shorts, TikTok, Instagram Reels (MBS), and Facebook Reels
+Requires-Python: >=3.11
+Requires-Dist: playwright>=1.50
+Requires-Dist: pyyaml>=6.0
+Requires-Dist: rich>=13.9

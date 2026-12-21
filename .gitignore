@@ -1,0 +1,14 @@
+.venv/
+.chrome-profiles/
+logs/
+queue/*/*.mp4
+queue/*/*.mov
+queue/*/*.mkv
+queue/*/*.webm
+queue/*/*.status.json
+queue/*/*.meta.json
+queue/*/*.transcript.json
+uploaded/
+__pycache__/
+*.pyc
+.DS_Store
