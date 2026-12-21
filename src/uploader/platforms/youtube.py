@@ -167,14 +167,30 @@ def _set_youtube_schedule(page: Page, dt: datetime) -> tuple[bool, str]:
         pass
     page.wait_for_timeout(400)
 
-    # Re-read and verify both values
+    # Re-read and verify both values (handles 24h "19:30"/"19.30" and 12h "7:30\u202fPM")
     final_date = (date_trigger.inner_text() or "").strip()
     final_time = (time_inp.input_value() or "").strip()
     date_ok = str(dt.day) in final_date and str(dt.year) in final_date
-    time_ok = f"{dt.hour:02d}" in final_time and f"{dt.minute:02d}" in final_time
+    time_ok = _matches_target_time(final_time, dt)
     if not (date_ok and time_ok):
         return False, f"Verifikasi gagal (tanggal='{final_date}', jam='{final_time}', target='{target_date_str} {target_time_str}')."
     return True, f"{final_date} {final_time}"
+
+
+def _matches_target_time(raw_time: str, dt: datetime) -> bool:
+    """Return True if raw_time (24h '19:30'/'19.30' or 12h '7:30\u202fPM') matches dt."""
+    norm = re.sub(r"[\s\u00a0\u202f]+", " ", raw_time).strip().upper()
+    m = re.match(r"^(\d{1,2})[.:](\d{2})(?:\s*(AM|PM))?$", norm)
+    if not m:
+        return False
+    hour = int(m.group(1))
+    minute = int(m.group(2))
+    meridiem = m.group(3)
+    if meridiem == "PM" and hour != 12:
+        hour += 12
+    elif meridiem == "AM" and hour == 12:
+        hour = 0
+    return hour == dt.hour and minute == dt.minute
 
 
 def _wait_for_yt_upload_complete(page: Page, timeout_s: int = 420) -> None:

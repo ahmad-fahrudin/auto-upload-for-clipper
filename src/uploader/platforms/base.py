@@ -151,6 +151,42 @@ def fill_contenteditable(loc: Locator, text: str) -> None:
         loc.page.keyboard.insert_text(text)
 
 
+def fill_contenteditable_with_hashtags(
+    loc: Locator,
+    text: str,
+    *,
+    escape_after_tag: bool = False,
+) -> None:
+    """Insert caption into rich-text editors (DraftJS/Lexical), entering each #hashtag individually."""
+    loc.click()
+    loc.press("Control+a")
+    loc.press("Backspace")
+    page = loc.page
+    page.wait_for_timeout(200)
+    if not text:
+        return
+
+    parts = re.split(r"(#[A-Za-z0-9_]+)", text)
+    for part in parts:
+        if not part:
+            continue
+        if part.startswith("#"):
+            page.keyboard.insert_text(part)
+            page.wait_for_timeout(300)
+            page.keyboard.press("Space")
+            page.wait_for_timeout(180)
+            if escape_after_tag:
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(120)
+        else:
+            # Skip single leading space directly after a hashtag (we already pressed Space)
+            cleaned = part[1:] if part.startswith(" ") else part
+            if cleaned:
+                page.keyboard.insert_text(cleaned)
+                page.wait_for_timeout(80)
+    page.wait_for_timeout(200)
+
+
 def dismiss_autocomplete_popup(page: Page) -> None:
     """Close hashtag/mention autocomplete popups so they never block Next/Post buttons."""
     try:

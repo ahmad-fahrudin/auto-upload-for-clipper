@@ -15,7 +15,7 @@ from uploader.platforms.base import (
     check_login_or_challenge,
     click_first_visible,
     dismiss_autocomplete_popup,
-    fill_contenteditable,
+    fill_contenteditable_with_hashtags,
     first_visible,
     format_date_en,
     format_date_human,
@@ -133,7 +133,7 @@ def _fill_text_mbs(page: Page, caption: str) -> bool:
     if tag == "textarea":
         box.fill(caption)
     else:
-        fill_contenteditable(box, caption)
+        fill_contenteditable_with_hashtags(box, caption, escape_after_tag=False)
     dismiss_autocomplete_popup(page)
     return True
 
@@ -256,6 +256,7 @@ class InstagramMBSUploader(BaseUploader):
         page.wait_for_timeout(4000)
 
         if _fill_text_mbs(page, caption):
+            save_screenshot(page, req.logs_dir, req.account.key, self.platform, "caption_check")
             console.print("[cyan][Instagram MBS][/cyan] Caption & hashtag Reels diisi.")
         else:
             pause_or_fail_noninteractive(

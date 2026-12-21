@@ -15,7 +15,7 @@ from uploader.platforms.base import (
     check_login_or_challenge,
     click_first_visible,
     dismiss_autocomplete_popup,
-    fill_contenteditable,
+    fill_contenteditable_with_hashtags,
     first_visible,
     format_date_human,
     pause_or_fail_noninteractive,
@@ -187,6 +187,11 @@ def _set_tiktok_schedule(page: Page, dt: datetime) -> tuple[bool, str]:
     return False, f"Verifikasi gagal (date='{final_date}', time='{final_time}', target='{dt.day} {hour_str}:{min_str}')."
 
 
+def _fill_tiktok_caption(page: Page, caption_box, caption: str) -> None:
+    """Insert caption cleanly into TikTok DraftJS editor with guaranteed spacing between #hashtags."""
+    fill_contenteditable_with_hashtags(caption_box, caption, escape_after_tag=False)
+
+
 def _wait_for_tiktok_upload_complete(page: Page, timeout_s: int = 420) -> None:
     deadline = time.monotonic() + timeout_s
     last_log = 0.0
@@ -253,9 +258,10 @@ class TikTokUploader(BaseUploader):
             shot = save_screenshot(page, req.logs_dir, req.account.key, self.platform, "caption_failed")
             return UploadResult(False, "Kolom caption TikTok tidak ditemukan.", str(shot))
 
-        fill_contenteditable(caption_box, caption)
+        _fill_tiktok_caption(page, caption_box, caption)
         dismiss_autocomplete_popup(page)
         page.wait_for_timeout(800)
+        save_screenshot(page, req.logs_dir, req.account.key, self.platform, "caption_check")
         console.print("[cyan][TikTok][/cyan] Caption & hashtag diisi.")
 
         schedule_info = ""

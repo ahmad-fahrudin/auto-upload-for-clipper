@@ -15,7 +15,7 @@ from uploader.platforms.base import (
     check_login_or_challenge,
     click_first_visible,
     dismiss_autocomplete_popup,
-    fill_contenteditable,
+    fill_contenteditable_with_hashtags,
     first_visible,
     format_date_en,
     format_date_human,
@@ -139,7 +139,7 @@ def _fill_caption_fb(page: Page, caption: str) -> bool:
     if tag == "textarea":
         box.fill(caption)
     else:
-        fill_contenteditable(box, caption)
+        fill_contenteditable_with_hashtags(box, caption, escape_after_tag=False)
     dismiss_autocomplete_popup(page)
     return True
 
@@ -206,6 +206,7 @@ def _set_facebook_schedule_modal(page: Page, dt: datetime) -> tuple[bool, str]:
 
 
 def _wait_for_fb_upload_complete(page: Page, timeout_s: int = 420) -> None:
+    import re as _re
     deadline = time.monotonic() + timeout_s
     last_log = 0.0
     while time.monotonic() < deadline:
@@ -213,11 +214,18 @@ def _wait_for_fb_upload_complete(page: Page, timeout_s: int = 420) -> None:
             body_txt = page.evaluate("() => document.body.innerText || ''")
         except Exception:
             body_txt = ""
-        if "Uploading " not in body_txt and "Mengunggah " not in body_txt:
+        m = _re.search(r"((?:Uploading|Mengunggah)[^\n]{0,40})", body_txt)
+        if not m:
             return
+        snippet = m.group(1).strip()
+        # Ignore static headings/hints that are not active upload progress
+        low = snippet.lower()
+        if "%" not in snippet and "complete" not in low and "selesai" not in low and "..." not in snippet:
+            if "uploading video" not in low and "mengunggah video" not in low:
+                return
         now = time.monotonic()
         if now - last_log > 20.0:
-            console.print("[dim][Facebook Reels] Menunggu upload video selesai 100%...[/dim]")
+            console.print(f"[dim][Facebook Reels] Menunggu upload video selesai 100% ({snippet})...[/dim]")
             last_log = now
         page.wait_for_timeout(2000)
 
@@ -243,6 +251,7 @@ class FacebookReelsUploader(BaseUploader):
             if not caption_filled and first_visible(page, FB_CAPTION_SELECTORS, timeout_ms=3000) is not None:
                 caption_filled = _fill_caption_fb(page, caption)
                 if caption_filled:
+                    save_screenshot(page, req.logs_dir, req.account.key, self.platform, "caption_check")
                     console.print("[cyan][Facebook Reels][/cyan] Caption & hashtag diisi.")
                     break
             if click_first_visible(page, FB_NEXT_BTN_SELECTORS, timeout_ms=6000):
