@@ -16,13 +16,13 @@ from uploader.platforms.base import (
     click_first_visible,
     dismiss_autocomplete_popup,
     fill_contenteditable_with_hashtags,
+    finish_ready_tab,
     first_visible,
     format_date_human,
-    handoff_for_manual_submit,
+    is_locator_disabled,
     pause_or_fail_noninteractive,
     save_screenshot,
     wait_for_file_input,
-    wait_until_enabled,
 )
 
 console = Console()
@@ -160,19 +160,18 @@ def _wait_for_mbs_upload_complete(page: Page, timeout_s: int = 420) -> None:
         page.wait_for_timeout(2000)
 
 
-def _advance_mbs_to_share(page: Page) -> bool:
-    """Advance Create -> Edit -> Share using get_by_role('button', name='Next').last (verified count=2 -> 1)."""
+def _advance_mbs_to_share(page: Page, *, timeout_ms: int = 4000) -> bool:
+    """Try advancing Create -> Edit -> Share quickly without blocking on slow upload."""
     for step_name in ("Edit", "Share"):
         try:
             nb = page.get_by_role("button", name="Next", exact=True).last
             if nb.count() == 0:
-                nb = wait_until_enabled(page, NEXT_BTN_SELECTORS, timeout_ms=60_000, label=f"Next → {step_name}")
-            if nb is None:
+                nb = first_visible(page, NEXT_BTN_SELECTORS, timeout_ms=timeout_ms)
+            if nb is None or not nb.is_visible(timeout=timeout_ms) or is_locator_disabled(nb):
                 return False
-            nb.click(timeout=15000)
-            page.wait_for_timeout(2500)
-        except Exception as exc:
-            console.print(f"[yellow][Instagram MBS][/yellow] Klik Next → {step_name} gagal: {exc}")
+            nb.click(timeout=timeout_ms)
+            page.wait_for_timeout(1800)
+        except Exception:
             return False
     return True
 
@@ -223,7 +222,8 @@ def _set_mbs_schedule(page: Page, dt: datetime) -> tuple[bool, str]:
 class InstagramMBSUploader(BaseUploader):
     platform = "instagram"
 
-    def upload(self, page: Page, req: UploadRequest) -> UploadResult:
+    def start_upload_and_caption(self, page: Page, req: UploadRequest) -> UploadResult | None:
+        """Open MBS Create reel, start video upload, and fill caption (non-blocking)."""
         caption = str(req.metadata["platforms"]["instagram"]["caption"]).strip()
         url = req.account.urls.get("instagram_mbs", "https://business.facebook.com/latest/home")
         ig_only = bool(req.account.platform_hints.get("instagram_only_mbs", True))
@@ -265,17 +265,27 @@ class InstagramMBSUploader(BaseUploader):
             )
 
         if req.dry_run and req.mode != "schedule":
-            page.wait_for_timeout(2500)
+            page.wait_for_timeout(2000)
             shot = save_screenshot(page, req.logs_dir, req.account.key, self.platform, "dry_run")
             return UploadResult(True, f"DRY-RUN mode={req.mode} berhenti di Create reel.", str(shot))
 
-        # Tunggu upload 100% lalu maju Create -> Edit -> Share
-        _wait_for_mbs_upload_complete(page)
-        if not _advance_mbs_to_share(page):
-            pause_or_fail_noninteractive(
+        return None
+
+    def finish_to_share_and_schedule(self, page: Page, req: UploadRequest) -> UploadResult:
+        """Advance to Share & fill Schedule if Next is already enabled (never blocks waiting for 100%)."""
+        if not _advance_mbs_to_share(page, timeout_ms=4000):
+            target_label = (
+                "Next → Edit → Share → Schedule"
+                if req.mode == "schedule"
+                else ("Next → Edit → Share → Save as draft" if req.mode == "draft" else "Next → Edit → Share")
+            )
+            sched_note = f" (target: {format_date_human(req.scheduled_at)} WIB)" if (req.mode == "schedule" and req.scheduled_at) else ""
+            return finish_ready_tab(
                 page, req, self.platform,
-                "Gagal berpindah dari Create → Edit → Share di Meta Business Suite.",
-                tag="advance_share_failed",
+                submit_label=target_label,
+                summary=f"Instagram Reels upload & caption sudah jalan{sched_note}",
+                schedule_info="",
+                partial=True,
             )
 
         schedule_info = ""
@@ -285,17 +295,19 @@ class InstagramMBSUploader(BaseUploader):
                 page.get_by_role("button", name="Schedule", exact=True).first.click(timeout=8000)
             except Exception:
                 click_first_visible(page, SCHEDULE_OPTION_SELECTORS, timeout_ms=6000)
-            page.wait_for_timeout(1200)
+            page.wait_for_timeout(1000)
             if req.scheduled_at is not None:
                 ok, info = _set_mbs_schedule(page, req.scheduled_at)
                 if ok:
                     schedule_info = info
                     console.print(f"[cyan][Instagram MBS][/cyan] Schedule diset otomatis: [bold]{info}[/bold]")
                 else:
-                    pause_or_fail_noninteractive(
+                    return finish_ready_tab(
                         page, req, self.platform,
-                        f"Gagal set Schedule IG otomatis ({info}). Target: {format_date_human(req.scheduled_at)} WIB.",
-                        tag="verify_schedule",
+                        submit_label="Set jadwal & klik Schedule",
+                        summary=f"Instagram Reels di halaman Share (gagal set otomatis: {info})",
+                        schedule_info="",
+                        partial=True,
                     )
 
         if req.dry_run:
@@ -303,7 +315,6 @@ class InstagramMBSUploader(BaseUploader):
             extra = f" [{schedule_info}]" if schedule_info else ""
             return UploadResult(True, f"DRY-RUN mode={req.mode}{extra} berhenti sebelum klik submit akhir.", str(shot))
 
-        # Pastikan upload selesai dulu, lalu berhenti di halaman Share/Schedule (JANGAN klik submit akhir otomatis!)
         if req.mode == "draft":
             try:
                 page.get_by_role("button", name="Save as draft", exact=True).first.click(timeout=6000)
@@ -317,9 +328,15 @@ class InstagramMBSUploader(BaseUploader):
             label = "Share"
 
         extra = f" ({schedule_info})" if schedule_info else ""
-        return handoff_for_manual_submit(
+        return finish_ready_tab(
             page, req, self.platform,
             submit_label=label,
             summary=f"Instagram Reels (MBS) mode={req.mode}{extra}",
             schedule_info=schedule_info,
         )
+
+    def upload(self, page: Page, req: UploadRequest) -> UploadResult:
+        early = self.start_upload_and_caption(page, req)
+        if early is not None:
+            return early
+        return self.finish_to_share_and_schedule(page, req)

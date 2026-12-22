@@ -52,7 +52,7 @@ class UploadResult:
     success: bool
     detail: str = ""
     screenshot: str | None = None
-    state: str | None = None  # "done" | "pending" | "failed" (None = infer from success)
+    state: str | None = None  # "ready" | "done" | "pending" | "failed" (None = infer from success)
 
 
 def save_screenshot(
@@ -296,7 +296,7 @@ def pause_or_fail_noninteractive(
     return shot
 
 
-def handoff_for_manual_submit(
+def finish_ready_tab(
     page: Page,
     req: UploadRequest,
     platform: str,
@@ -304,52 +304,32 @@ def handoff_for_manual_submit(
     submit_label: str,
     summary: str,
     schedule_info: str = "",
+    partial: bool = False,
 ) -> UploadResult:
-    """Stop on the final ready page and keep Chrome open so the user clicks submit manually."""
-    import sys
-    from rich.panel import Panel
-
-    shot = save_screenshot(page, req.logs_dir, req.account.key, platform, "ready_manual")
-    sched_line = f"\n[bold]Jadwal:[/bold] {schedule_info} WIB" if schedule_info else ""
-    console.print(
-        Panel(
-            f"[bold]Platform:[/bold] {platform.upper()}\n"
-            f"[bold]Video:[/bold] {req.video_path.name}\n"
-            f"[bold]Mode:[/bold] {req.mode.upper()}"
-            f"{sched_line}\n"
-            f"[bold]Screenshot:[/bold] [dim]{shot}[/dim]\n\n"
-            f"[bold yellow]Bot berhenti di sini dan TIDAK mengklik tombol '{submit_label}'.[/bold yellow]\n"
-            f"1. Pastikan progres upload video di Chrome sudah [bold]100% selesai[/bold].\n"
-            f"2. Cek kembali judul/caption/jadwal langsung di jendela Chrome.\n"
-            f"3. Klik tombol [bold]{submit_label}[/bold] sendiri di Chrome.",
-            title="Siap Klik Manual di Chrome",
-            border_style="yellow",
+    """Save screenshot and leave the tab ready without waiting for upload or blocking stdin."""
+    tag = "ready_partial" if partial else "ready_manual"
+    shot = save_screenshot(page, req.logs_dir, req.account.key, platform, tag)
+    if partial:
+        console.print(
+            f"[yellow][{platform.upper()}][/yellow] Upload & form sudah dimulai — lanjut klik "
+            f"[bold]{submit_label}[/bold] sendiri setelah upload 100%."
         )
-    )
-
-    if not sys.stdin.isatty():
         return UploadResult(
-            success=False,
-            detail=f"Berhenti sebelum klik '{submit_label}' ({summary}) — menunggu klik manual user (non-interaktif, status tetap pending).",
+            success=True,
+            detail=f"Sebagian siap ({summary}) — klik '{submit_label}' setelah upload 100%.",
             screenshot=str(shot),
             state="pending",
         )
-
-    ans = input(
-        f"Sudah selesai klik '{submit_label}' di Chrome? [y=tandai done / N=belum (tetap pending)]: "
-    ).strip().lower()
-    if ans in ("y", "ya", "yes"):
-        return UploadResult(
-            success=True,
-            detail=f"Dikonfirmasi manual oleh user ({summary}).",
-            screenshot=str(shot),
-            state="done",
-        )
+    sched_text = f" | Jadwal: {schedule_info} WIB" if schedule_info else ""
+    console.print(
+        f"[green][{platform.upper()}][/green] Tab siap ({req.mode.upper()}{sched_text}) — "
+        f"silakan klik [bold]{submit_label}[/bold] sendiri di Chrome."
+    )
     return UploadResult(
-        success=False,
-        detail=f"Belum dikonfirmasi selesai oleh user ({summary}) — status tetap pending.",
+        success=True,
+        detail=f"Tab siap ({summary}) — klik '{submit_label}' di Chrome.",
         screenshot=str(shot),
-        state="pending",
+        state="ready",
     )
 
 

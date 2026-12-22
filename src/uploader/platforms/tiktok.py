@@ -16,9 +16,9 @@ from uploader.platforms.base import (
     click_first_visible,
     dismiss_autocomplete_popup,
     fill_contenteditable_with_hashtags,
+    finish_ready_tab,
     first_visible,
     format_date_human,
-    handoff_for_manual_submit,
     pause_or_fail_noninteractive,
     save_screenshot,
     wait_for_file_input,
@@ -299,7 +299,7 @@ class TikTokUploader(BaseUploader):
                 str(shot),
             )
 
-        _wait_for_tiktok_upload_complete(page)
+        # Langsung serahkan tab ke user tanpa menunggu upload selesai atau klik tombol akhir
         if req.mode == "draft":
             label = "Save draft / Simpan draf"
         elif req.mode == "schedule":
@@ -308,7 +308,7 @@ class TikTokUploader(BaseUploader):
             label = "Post / Posting"
 
         extra = f" ({schedule_info})" if schedule_info else ""
-        return handoff_for_manual_submit(
+        return finish_ready_tab(
             page, req, self.platform,
             submit_label=label,
             summary=f"TikTok mode={req.mode}{extra}",

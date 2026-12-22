@@ -17,10 +17,10 @@ from uploader.platforms.base import (
     click_first_visible,
     fill_contenteditable,
     first_visible,
+    finish_ready_tab,
     format_date_en,
     format_date_human,
     format_date_id,
-    handoff_for_manual_submit,
     pause_for_user,
     pause_or_fail_noninteractive,
     save_screenshot,
@@ -297,8 +297,7 @@ class YouTubeUploader(BaseUploader):
             if req.dry_run:
                 shot = save_screenshot(page, req.logs_dir, req.account.key, self.platform, "dry_run")
                 return UploadResult(True, f"DRY-RUN draft siap (title {len(title)}/100, desc kosong).", str(shot))
-            _wait_for_yt_upload_complete(page)
-            return handoff_for_manual_submit(
+            return finish_ready_tab(
                 page, req, self.platform,
                 submit_label="Tutup (Simpan Draft)",
                 summary=f"YouTube mode=draft (title {len(title)}/100)",
@@ -342,11 +341,10 @@ class YouTubeUploader(BaseUploader):
                 str(shot),
             )
 
-        # Tunggu upload selesai dulu, lalu serahkan ke user (JANGAN klik tombol akhir otomatis!)
-        _wait_for_yt_upload_complete(page)
+        # Langsung serahkan tab ke user tanpa menunggu upload selesai atau klik tombol akhir
         label = "Jadwalkan / Schedule" if req.mode == "schedule" else "Publikasikan / Publish"
         extra = f" ({schedule_info})" if schedule_info else ""
-        return handoff_for_manual_submit(
+        return finish_ready_tab(
             page, req, self.platform,
             submit_label=label,
             summary=f"YouTube mode={req.mode}{extra}",
