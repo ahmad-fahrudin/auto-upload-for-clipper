@@ -26,7 +26,7 @@ from uploader.metadata import (
 )
 from uploader.platforms import UPLOADERS
 from uploader.platforms.base import UploadRequest, save_screenshot
-from uploader.status import archive_if_complete, load_status, mark_platform_result
+from uploader.status import archive_if_complete, archive_video, load_status, mark_platform_result
 from uploader.transcribe import transcribe_video_cuda
 
 console = Console()
@@ -499,8 +499,9 @@ def _cmd_run(cfg: AppConfig, args: argparse.Namespace) -> int:
         )
         _wait_until_browser_closed(ctx)
 
-    # Catat error nyata saja ke status.json; untuk tab siap, tanya 1x setelah user menutup Chrome
+    # Catat error nyata saja ke status.json; lalu konfirmasi selesai & pindahkan dari queue/ ke uploaded/
     if not args.dry_run:
+        sched_iso = scheduled_at.isoformat(timespec="minutes") if scheduled_at else None
         for plat, (state, detail, shot) in results.items():
             if state == "failed":
                 mark_platform_result(
@@ -508,37 +509,91 @@ def _cmd_run(cfg: AppConfig, args: argparse.Namespace) -> int:
                     plat,
                     "failed",
                     mode=mode,
-                    scheduled_at=scheduled_at.isoformat(timespec="minutes") if scheduled_at else None,
+                    scheduled_at=sched_iso,
                     detail=detail,
                     screenshot=shot,
                 )
 
-        prepared = [p for p in platforms if results.get(p, ("", "", None))[0] in ("ready", "pending")]
-        if prepared and sys.stdin.isatty():
-            ans = input(
-                f"\nTandai platform yang sudah disiapkan ({', '.join(prepared)}) sebagai 'done'? [y/N]: "
-            ).strip().lower()
-            if ans in ("y", "ya", "yes"):
-                for plat in prepared:
-                    _, detail, shot = results[plat]
+        if sys.stdin.isatty():
+            plat_label = ", ".join(platforms)
+            action = _prompt_choice(
+                f"Selesai upload {video.name}?",
+                [
+                    ("finish_move", f"Selesai semua & pindahkan ke uploaded/ (tandai {plat_label} done)"),
+                    ("mark_only", f"Tandai {plat_label} done saja (tetap di queue/ jika belum 4/4)"),
+                    ("keep", "Belum selesai — biarkan tetap di queue/"),
+                ],
+                default_idx=1,
+            )
+            if action in ("finish_move", "mark_only"):
+                for plat in platforms:
+                    _, detail, shot = results.get(plat, ("ready", "", None))
                     mark_platform_result(
                         video,
                         plat,
                         "done",
                         mode=mode,
-                        scheduled_at=scheduled_at.isoformat(timespec="minutes") if scheduled_at else None,
+                        scheduled_at=sched_iso,
                         detail=detail,
                         screenshot=shot,
                     )
 
-        if cfg.defaults.get("archive_after_all_done", True):
+            if action == "finish_move":
+                archived = archive_video(video, account.uploaded_dir)
+                console.print(
+                    f"\n[bold green]Selesai![/bold green] File dipindahkan dari queue/ ke: [dim]{archived}[/dim]"
+                )
+            elif action == "mark_only":
+                if cfg.defaults.get("archive_after_all_done", True):
+                    archived = archive_if_complete(video, account.uploaded_dir, required_platforms=PLATFORMS)
+                    if archived is not None:
+                        console.print(
+                            f"\n[bold green]Semua 4 platform selesai![/bold green] File diarsipkan ke: [dim]{archived}[/dim]"
+                        )
+                    else:
+                        console.print(
+                            "\n[yellow]Sebagian platform belum done — file tetap di queue/ agar bisa dilanjut nanti.[/yellow]"
+                        )
+            else:
+                console.print("\n[yellow]File tetap di queue/ agar bisa dilanjut nanti.[/yellow]")
+        elif cfg.defaults.get("archive_after_all_done", True):
             archived = archive_if_complete(video, account.uploaded_dir, required_platforms=PLATFORMS)
             if archived is not None:
-                console.print(f"\n[bold green]Semua 4 platform selesai![/bold green] File diarsipkan ke: [dim]{archived}[/dim]")
-            else:
-                console.print("\n[yellow]Sebagian platform belum done — file tetap di queue/ agar bisa dilanjut nanti.[/yellow]")
+                console.print(
+                    f"\n[bold green]Semua 4 platform selesai![/bold green] File diarsipkan ke: [dim]{archived}[/dim]"
+                )
 
     return 0 if all(state != "failed" for state, _, _ in results.values()) else 1
+
+
+def _cmd_archive(cfg: AppConfig, args: argparse.Namespace) -> int:
+    account = _select_account(cfg, args.account)
+    if args.all:
+        targets = list_queue_videos(account.queue_dir)
+        if not targets:
+            console.print(f"[dim]Folder antrean kosong: {account.queue_dir}[/dim]")
+            return 0
+    else:
+        targets = [_select_video(account, args.video)]
+
+    console.print(f"\n[bold cyan]Video yang akan dipindahkan dari queue/{account.key}/ ke uploaded/{account.key}/:[/bold cyan]")
+    for v in targets:
+        console.print(f"  • {v.name}")
+
+    if not args.yes and sys.stdin.isatty():
+        ans = input("\nLanjut tandai selesai & pindahkan ke uploaded/? [Y/n]: ").strip().lower()
+        if ans not in ("", "y", "ya", "yes"):
+            console.print("[yellow]Dibatalkan oleh user.[/yellow]")
+            return 0
+
+    for v in targets:
+        st = load_status(v)
+        for plat in PLATFORMS:
+            if st["platforms"].get(plat, {}).get("state") != "done":
+                mark_platform_result(v, plat, "done", mode="manual", detail="Archived via CLI")
+        dest = archive_video(v, account.uploaded_dir)
+        console.print(f"[green]Dipindahkan:[/green] {v.name} → [dim]{dest}[/dim]")
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -581,6 +636,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--dry-run", action="store_true", help="Isi form saja tanpa menunggu klik manual / ubah status")
     p_run.add_argument("--yes", action="store_true", help="Lewati konfirmasi awal sebelum membuka Chrome (tidak pernah auto-submit)")
 
+    p_arch = sub.add_parser(
+        "archive",
+        aliases=["done"],
+        help="Tandai selesai & pindahkan video dari queue/<akun>/ ke uploaded/<akun>/<YYYY-MM-DD>/",
+    )
+    p_arch.add_argument("--account", help="detik-live atau ruang-dengar")
+    p_arch.add_argument("--video", help="Nama file video di queue/<akun>/")
+    p_arch.add_argument("--all", action="store_true", help="Pindahkan semua video di queue/<akun>/")
+    p_arch.add_argument("--yes", action="store_true", help="Lewati konfirmasi sebelum memindahkan")
+
     p_batch = sub.add_parser("batch", help="Dinonaktifkan (wajib 1 video per perintah)")
     p_batch.add_argument("--account", help="detik-live atau ruang-dengar")
     p_batch.add_argument("--date", help='Tanggal schedule "YYYY-MM-DD" (default: besok)')
@@ -609,6 +674,8 @@ def main(argv: list[str] | None = None) -> int:
         "transcribe": _cmd_transcribe,
         "validate": _cmd_validate,
         "run": _cmd_run,
+        "archive": _cmd_archive,
+        "done": _cmd_archive,
         "batch": _cmd_batch,
     }
     return dispatch[args.command](cfg, args)

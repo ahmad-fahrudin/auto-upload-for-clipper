@@ -61,5 +61,10 @@ Komentar tersemat (opsional)
 ## Alur Selesai & Arsip
 
 - Cek progres upload & klik tombol `Schedule` / `Publish` / `Share` / `Post` sendiri di tiap tab, lalu **tutup jendela Chrome** jika sudah selesai semua.
-- Setelah Chrome ditutup, terminal menanyakan 1x apakah platform yang disiapkan ditandai `done` (`y` / `N`).
-- Status disimpan di `<nama_video>.status.json`. File otomatis pindah ke `uploaded/<akun>/<YYYY-MM-DD>/` setelah semua 4 platform berstatus `done`.
+- Setelah Chrome ditutup, terminal langsung menampilkan pilihan selesai (`1` = selesai semua & pindahkan file dari `queue/<akun>/` ke `uploaded/<akun>/<YYYY-MM-DD>/`, `2` = tandai `done` saja, `3` = biarkan di `queue/`).
+- Untuk memindahkan video yang sudah terlanjur selesai upload di luar sesi `run`, gunakan:
+  ```bash
+  .venv/bin/auto-upload done --account ruang-dengar
+  # atau sekaligus semua video di queue akun tersebut:
+  .venv/bin/auto-upload done --account ruang-dengar --all
+  ```

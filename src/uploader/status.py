@@ -72,16 +72,11 @@ def all_platforms_done(video_path: Path, platforms: tuple[str, ...] = PLATFORMS)
     return all(status["platforms"].get(p, {}).get("state") == "done" for p in platforms)
 
 
-def archive_if_complete(
+def archive_video(
     video_path: Path,
     uploaded_root: Path,
-    *,
-    required_platforms: tuple[str, ...] = PLATFORMS,
-) -> Path | None:
-    """Move video + companion files to uploaded/<akun>/<YYYY-MM-DD>/ if all platforms done."""
-    if not all_platforms_done(video_path, required_platforms):
-        return None
-
+) -> Path:
+    """Move video + companion files directly to uploaded/<akun>/<YYYY-MM-DD>/."""
     day_dir = uploaded_root / datetime.now().strftime("%Y-%m-%d")
     day_dir.mkdir(parents=True, exist_ok=True)
 
@@ -103,3 +98,15 @@ def archive_if_complete(
         shutil.move(str(src), str(dest))
 
     return day_dir
+
+
+def archive_if_complete(
+    video_path: Path,
+    uploaded_root: Path,
+    *,
+    required_platforms: tuple[str, ...] = PLATFORMS,
+) -> Path | None:
+    """Move video + companion files to uploaded/<akun>/<YYYY-MM-DD>/ if all platforms done."""
+    if not all_platforms_done(video_path, required_platforms):
+        return None
+    return archive_video(video_path, uploaded_root)
