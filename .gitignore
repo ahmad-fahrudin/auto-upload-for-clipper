@@ -2,6 +2,7 @@
 .chrome-profiles/
 logs/
 queue/*/*.mp4
+queue/*/*.txt
 queue/*/*.mov
 queue/*/*.mkv
 queue/*/*.webm

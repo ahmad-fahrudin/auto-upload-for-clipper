@@ -20,10 +20,10 @@ from uploader.platforms.base import (
     format_date_en,
     format_date_human,
     format_time_12h,
+    handoff_for_manual_submit,
     pause_or_fail_noninteractive,
     save_screenshot,
     wait_for_file_input,
-    wait_until_enabled,
 )
 
 console = Console()
@@ -220,7 +220,9 @@ def _wait_for_fb_upload_complete(page: Page, timeout_s: int = 420) -> None:
         snippet = m.group(1).strip()
         # Ignore static headings/hints that are not active upload progress
         low = snippet.lower()
-        if "%" not in snippet and "complete" not in low and "selesai" not in low and "..." not in snippet:
+        if "100%" in snippet or "complete" in low or "selesai" in low:
+            return
+        if "%" not in snippet and "..." not in snippet:
             if "uploading video" not in low and "mengunggah video" not in low:
                 return
         now = time.monotonic()
@@ -303,37 +305,19 @@ class FacebookReelsUploader(BaseUploader):
             extra = f" [{schedule_info}]" if schedule_info else ""
             return UploadResult(True, f"DRY-RUN mode={req.mode}{extra} berhenti sebelum submit akhir.", str(shot))
 
+        # Tunggu upload selesai dulu, lalu berhenti di halaman Settings/Schedule (JANGAN klik submit akhir otomatis!)
         _wait_for_fb_upload_complete(page)
         if req.mode == "draft":
-            btn_selectors = FB_DRAFT_BTN_SELECTORS
+            label = "Save draft / Simpan draf"
         elif req.mode == "schedule":
-            btn_selectors = FB_FINAL_SCHEDULE_SELECTORS
+            label = "Schedule post / Jadwalkan"
         else:
-            btn_selectors = FB_PUBLISH_BTN_SELECTORS
+            label = "Post / Publish / Bagikan"
 
-        submit_btn = wait_until_enabled(page, btn_selectors, timeout_ms=90_000, label=f"tombol {req.mode} FB Reels")
-        if submit_btn is None:
-            shot = pause_or_fail_noninteractive(
-                page, req, self.platform,
-                f"Tombol akhir Facebook Reels (mode={req.mode}) tidak aktif.",
-                tag="manual_submit",
-            )
-            return UploadResult(True, f"Submit FB Reels dikonfirmasi manual (mode={req.mode}).", str(shot))
-
-        submit_btn.click()
-        # Tunggu spinner "Scheduling" selesai & toast "Your post is scheduled" muncul (jangan tutup tab dini!)
-        deadline = time.monotonic() + 60.0
-        while time.monotonic() < deadline:
-            page.wait_for_timeout(1500)
-            try:
-                txt = page.evaluate("() => document.body.innerText || ''") or ""
-            except Exception:
-                txt = ""
-            if "Your post is scheduled" in txt or "Postingan Anda dijadwalkan" in txt:
-                break
-            if "Scheduling" not in txt and "Menjadwalkan" not in txt and "Create reel" not in txt:
-                break
-
-        shot = save_screenshot(page, req.logs_dir, req.account.key, self.platform, "done")
         extra = f" ({schedule_info})" if schedule_info else ""
-        return UploadResult(True, f"Upload Facebook Reels selesai mode={req.mode}{extra}.", str(shot))
+        return handoff_for_manual_submit(
+            page, req, self.platform,
+            submit_label=label,
+            summary=f"Facebook Reels mode={req.mode}{extra}",
+            schedule_info=schedule_info,
+        )

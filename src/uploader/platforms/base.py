@@ -52,6 +52,7 @@ class UploadResult:
     success: bool
     detail: str = ""
     screenshot: str | None = None
+    state: str | None = None  # "done" | "pending" | "failed" (None = infer from success)
 
 
 def save_screenshot(
@@ -293,6 +294,63 @@ def pause_or_fail_noninteractive(
     )
     input("Tekan Enter di terminal kalau sudah beres dan siap lanjut... ")
     return shot
+
+
+def handoff_for_manual_submit(
+    page: Page,
+    req: UploadRequest,
+    platform: str,
+    *,
+    submit_label: str,
+    summary: str,
+    schedule_info: str = "",
+) -> UploadResult:
+    """Stop on the final ready page and keep Chrome open so the user clicks submit manually."""
+    import sys
+    from rich.panel import Panel
+
+    shot = save_screenshot(page, req.logs_dir, req.account.key, platform, "ready_manual")
+    sched_line = f"\n[bold]Jadwal:[/bold] {schedule_info} WIB" if schedule_info else ""
+    console.print(
+        Panel(
+            f"[bold]Platform:[/bold] {platform.upper()}\n"
+            f"[bold]Video:[/bold] {req.video_path.name}\n"
+            f"[bold]Mode:[/bold] {req.mode.upper()}"
+            f"{sched_line}\n"
+            f"[bold]Screenshot:[/bold] [dim]{shot}[/dim]\n\n"
+            f"[bold yellow]Bot berhenti di sini dan TIDAK mengklik tombol '{submit_label}'.[/bold yellow]\n"
+            f"1. Pastikan progres upload video di Chrome sudah [bold]100% selesai[/bold].\n"
+            f"2. Cek kembali judul/caption/jadwal langsung di jendela Chrome.\n"
+            f"3. Klik tombol [bold]{submit_label}[/bold] sendiri di Chrome.",
+            title="Siap Klik Manual di Chrome",
+            border_style="yellow",
+        )
+    )
+
+    if not sys.stdin.isatty():
+        return UploadResult(
+            success=False,
+            detail=f"Berhenti sebelum klik '{submit_label}' ({summary}) — menunggu klik manual user (non-interaktif, status tetap pending).",
+            screenshot=str(shot),
+            state="pending",
+        )
+
+    ans = input(
+        f"Sudah selesai klik '{submit_label}' di Chrome? [y=tandai done / N=belum (tetap pending)]: "
+    ).strip().lower()
+    if ans in ("y", "ya", "yes"):
+        return UploadResult(
+            success=True,
+            detail=f"Dikonfirmasi manual oleh user ({summary}).",
+            screenshot=str(shot),
+            state="done",
+        )
+    return UploadResult(
+        success=False,
+        detail=f"Belum dikonfirmasi selesai oleh user ({summary}) — status tetap pending.",
+        screenshot=str(shot),
+        state="pending",
+    )
 
 
 class BaseUploader:

@@ -87,38 +87,41 @@ def _select_video(account: AccountConfig, raw_video: str | None) -> Path:
 
 def _select_platforms(video: Path, raw_platforms: str | None) -> tuple[str, ...]:
     if raw_platforms:
-        if raw_platforms.strip().lower() == "all":
-            return PLATFORMS
-        items = [p.strip().lower() for p in raw_platforms.split(",") if p.strip()]
+        cleaned = raw_platforms.strip().lower()
+        if cleaned == "all":
+            raise SystemExit(
+                "Upload banyak platform sekaligus dinonaktifkan. "
+                "Jalankan satu per satu, contoh: --platforms youtube"
+            )
+        items = [p.strip().lower() for p in cleaned.split(",") if p.strip()]
         invalid = [p for p in items if p not in PLATFORMS]
         if invalid:
             raise SystemExit(f"Platform tidak dikenal: {', '.join(invalid)}. Pilihan: {', '.join(PLATFORMS)}")
-        return tuple(dict.fromkeys(items))
+        items = list(dict.fromkeys(items))
+        if len(items) != 1:
+            raise SystemExit(
+                "Hanya boleh 1 platform per perintah terminal (tidak bisa sekaligus). "
+                "Pilih salah satu: youtube, tiktok, instagram, atau facebook."
+            )
+        return (items[0],)
 
     st = load_status(video)
-    pending = [p for p in PLATFORMS if st["platforms"].get(p, {}).get("state") != "done"]
-    pending_label = ", ".join(pending) if pending else "semua sudah done"
+    opts: list[tuple[str, str]] = []
+    default_idx = 1
+    found_pending = False
+    for idx, p in enumerate(PLATFORMS, start=1):
+        state = st["platforms"].get(p, {}).get("state", "pending")
+        if not found_pending and state != "done":
+            default_idx = idx
+            found_pending = True
+        opts.append((p, f"{p.capitalize()} [{state}]"))
 
-    mode_key = _prompt_choice(
-        "Pilih platform tujuan:",
-        [
-            ("pending", f"Semua yang belum done ({pending_label})"),
-            ("all", "Semua 4 platform (youtube, tiktok, instagram, facebook)"),
-            ("custom", "Pilih manual (ketik dipisah koma, mis. youtube,tiktok)"),
-        ],
-        default_idx=1,
+    chosen = _prompt_choice(
+        "Pilih 1 platform tujuan (satu per satu):",
+        opts,
+        default_idx=default_idx,
     )
-    if mode_key == "all":
-        return PLATFORMS
-    if mode_key == "pending":
-        return tuple(pending) if pending else PLATFORMS
-
-    while True:
-        raw = input("Ketik platform (youtube,tiktok,instagram,facebook): ").strip().lower()
-        items = [p.strip() for p in raw.split(",") if p.strip()]
-        if items and all(p in PLATFORMS for p in items):
-            return tuple(dict.fromkeys(items))
-        console.print("[yellow]Input tidak valid. Contoh: youtube,instagram[/yellow]")
+    return (chosen,)
 
 
 def _parse_datetime(raw: str) -> datetime:
@@ -328,171 +331,12 @@ def _sleep_cooldown(seconds: int, label: str) -> None:
 
 
 def _cmd_batch(cfg: AppConfig, args: argparse.Namespace) -> int:
-    account = _select_account(cfg, args.account)
-    videos = list_queue_videos(account.queue_dir)
-    if not videos:
-        console.print(f"[dim]Antrean kosong: {account.queue_dir}[/dim]")
-        return 0
-
-    default_date = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
-    if args.date:
-        date_str = args.date.strip()
-    else:
-        raw_date = input(f"Tanggal schedule (YYYY-MM-DD) [default {default_date}]: ").strip()
-        date_str = raw_date or default_date
-
-    default_slots = "07:30,12:30,19:30"
-    if args.slots:
-        slots_raw = args.slots
-    else:
-        raw_slots = input(f"Slot jam WIB dipisah koma [default {default_slots}]: ").strip()
-        slots_raw = raw_slots or default_slots
-    slots = [s.strip() for s in slots_raw.split(",") if s.strip()]
-    if len(slots) < len(videos):
-        raise SystemExit(
-            f"Jumlah slot jam ({len(slots)}) lebih sedikit dari jumlah video ({len(videos)}). "
-            "Tambahkan slot jam atau pindahkan sebagian video keluar dari queue/."
-        )
-
-    if args.platforms:
-        if args.platforms.strip().lower() == "all":
-            selected_platforms = PLATFORMS
-        else:
-            items = [p.strip().lower() for p in args.platforms.split(",") if p.strip()]
-            invalid = [p for p in items if p not in PLATFORMS]
-            if invalid:
-                raise SystemExit(f"Platform tidak dikenal: {', '.join(invalid)}.")
-            selected_platforms = tuple(dict.fromkeys(items))
-    else:
-        selected_platforms = PLATFORMS
-
-    plat_lo, plat_hi = _parse_range(args.delay_platform, (12, 25))
-    vid_lo, vid_hi = _parse_range(args.delay_video, (90, 150))
-
-    plan: list[tuple[Path, dict[str, Any], datetime, list[str]]] = []
-    errors_found = False
-    for idx, vid in enumerate(videos):
-        metadata, res = load_metadata(vid, cfg.defaults)
-        if not res.ok:
-            console.print(f"[red]✖ {vid.name}:[/red] {'; '.join(res.errors)}")
-            errors_found = True
-            continue
-        dt = _parse_datetime(f"{date_str} {slots[idx]}")
-        st = load_status(vid)
-        todo = [p for p in selected_platforms if st["platforms"].get(p, {}).get("state") != "done"]
-        plan.append((vid, metadata, dt, todo))
-
-    if errors_found or not plan:
-        return 1
-
-    table = Table(
-        title=f"Rencana Batch Schedule: {account.display_name} ({len(plan)} klip)",
-        show_lines=True,
-    )
-    table.add_column("#", justify="right", width=3)
-    table.add_column("Video", style="bold")
-    table.add_column("Jadwal (WIB)", style="cyan")
-    table.add_column("YT Title", justify="center")
-    table.add_column("Platform Todo")
-    for idx, (vid, meta, dt, todo) in enumerate(plan, start=1):
-        yt_title = str(meta["platforms"]["youtube"]["title"])
-        table.add_row(
-            str(idx),
-            vid.name,
-            dt.strftime("%Y-%m-%d %H:%M"),
-            f"{yt_char_len(yt_title)}/100",
-            ", ".join(todo) if todo else "[green]semua done[/green]",
-        )
-    console.print(table)
     console.print(
-        f"[dim]Jeda natural: antar platform {plat_lo}–{plat_hi} dtk | "
-        f"antar klip {vid_lo}–{vid_hi} dtk | "
-        f"dry_run={args.dry_run}[/dim]"
+        "[bold red]Mode batch (banyak video / banyak platform sekaligus) dinonaktifkan.[/bold red]\n"
+        "Gunakan [bold]auto-upload run[/bold] untuk menyiapkan [bold]1 video + 1 platform[/bold] per perintah terminal.\n"
+        "Bot akan menunggu upload selesai dan berhenti sebelum klik submit akhir agar kamu yang klik sendiri di Chrome."
     )
-
-    if not args.yes:
-        ans = input("\nMulai batch schedule semua klip di atas? [y/N]: ").strip().lower()
-        if ans not in ("y", "ya", "yes"):
-            console.print("[yellow]Dibatalkan oleh user.[/yellow]")
-            return 0
-
-    channel = str(cfg.defaults.get("browser_channel", "chrome"))
-    overall_ok = True
-    with open_account_browser(account, browser_channel=channel, headless=False) as ctx:
-        for v_idx, (vid, meta, dt, todo) in enumerate(plan):
-            if not todo:
-                console.print(f"\n[green]Lewati {vid.name} (semua platform sudah done).[/green]")
-                continue
-            console.print(
-                f"\n[bold cyan]######## [{v_idx + 1}/{len(plan)}] {vid.name} → "
-                f"{dt.strftime('%Y-%m-%d %H:%M WIB')} ########[/bold cyan]"
-            )
-            req = UploadRequest(
-                account=account,
-                video_path=vid,
-                metadata=meta,
-                mode="schedule",
-                scheduled_at=dt,
-                dry_run=args.dry_run,
-                logs_dir=cfg.logs_dir,
-            )
-            for p_idx, plat in enumerate(todo):
-                page = ctx.pages[0] if (v_idx == 0 and p_idx == 0 and ctx.pages) else ctx.new_page()
-                uploader = UPLOADERS[plat]
-                console.print(f"\n[bold magenta]=== [{p_idx + 1}/{len(todo)}] {plat.upper()} ===[/bold magenta]")
-                try:
-                    res = uploader.upload(page, req)
-                    state = "done" if res.success else "failed"
-                    overall_ok = overall_ok and res.success
-                    if not args.dry_run:
-                        mark_platform_result(
-                            vid,
-                            plat,
-                            state,
-                            mode="schedule",
-                            scheduled_at=dt.isoformat(timespec="minutes"),
-                            detail=res.detail,
-                            screenshot=res.screenshot,
-                        )
-                    color = "green" if res.success else "red"
-                    console.print(f"[{color}]{plat.upper()} -> {state.upper()}: {res.detail}[/{color}]")
-                except Exception as exc:
-                    overall_ok = False
-                    shot = save_screenshot(page, cfg.logs_dir, account.key, plat, "exception")
-                    msg = f"{type(exc).__name__}: {exc}"
-                    if not args.dry_run:
-                        mark_platform_result(
-                            vid,
-                            plat,
-                            "failed",
-                            mode="schedule",
-                            scheduled_at=dt.isoformat(timespec="minutes"),
-                            detail=msg,
-                            screenshot=str(shot),
-                        )
-                    console.print(f"[red]{plat.upper()} -> ERROR: {msg} (screenshot: {shot})[/red]")
-
-                # Tutup tab ekstra setelah selesai agar RAM Chrome tetap ringan
-                try:
-                    if page != ctx.pages[0]:
-                        page.close()
-                except Exception:
-                    pass
-
-                if p_idx < len(todo) - 1:
-                    _sleep_cooldown(random.randint(plat_lo, plat_hi), "antar platform")
-
-            if not args.dry_run and cfg.defaults.get("archive_after_all_done", True):
-                archived = archive_if_complete(vid, account.uploaded_dir, required_platforms=PLATFORMS)
-                if archived is not None:
-                    console.print(f"[bold green]✓ {vid.name} selesai & diarsipkan ke:[/bold green] [dim]{archived}[/dim]")
-                else:
-                    console.print(f"[yellow]⚠ {vid.name} belum semua done — tetap di queue/ untuk retry.[/yellow]")
-
-            if v_idx < len(plan) - 1:
-                _sleep_cooldown(random.randint(vid_lo, vid_hi), "antar klip")
-
-    return 0 if overall_ok else 1
+    return 1
 
 
 def _cmd_run(cfg: AppConfig, args: argparse.Namespace) -> int:
@@ -513,7 +357,7 @@ def _cmd_run(cfg: AppConfig, args: argparse.Namespace) -> int:
     )
 
     if not args.yes:
-        ans = input("\nLanjut upload ke browser sesuai preview di atas? [y/N]: ").strip().lower()
+        ans = input("\nLanjut buka Chrome & isi form (bot TIDAK klik submit akhir)? [y/N]: ").strip().lower()
         if ans not in ("y", "ya", "yes"):
             console.print("[yellow]Dibatalkan oleh user.[/yellow]")
             return 0
@@ -529,17 +373,17 @@ def _cmd_run(cfg: AppConfig, args: argparse.Namespace) -> int:
         logs_dir=cfg.logs_dir,
     )
 
-    results: dict[str, tuple[bool, str]] = {}
+    results: dict[str, tuple[str, str]] = {}
     with open_account_browser(account, browser_channel=channel, headless=False) as ctx:
         for idx, plat in enumerate(platforms):
             page = ctx.pages[0] if idx == 0 and ctx.pages else ctx.new_page()
             uploader = UPLOADERS[plat]
-            console.print(f"\n[bold magenta]=== [{idx + 1}/{len(platforms)}] {plat.upper()} ===[/bold magenta]")
+            console.print(f"\n[bold magenta]=== {plat.upper()} (1 video, 1 platform) ===[/bold magenta]")
             try:
                 res = uploader.upload(page, req)
-                results[plat] = (res.success, res.detail)
-                state = "done" if res.success else "failed"
-                if not args.dry_run:
+                state = res.state or ("done" if res.success else "failed")
+                results[plat] = (state, res.detail)
+                if not args.dry_run and state != "pending":
                     mark_platform_result(
                         video,
                         plat,
@@ -549,12 +393,12 @@ def _cmd_run(cfg: AppConfig, args: argparse.Namespace) -> int:
                         detail=res.detail,
                         screenshot=res.screenshot,
                     )
-                color = "green" if res.success else "red"
+                color = {"done": "green", "pending": "yellow", "failed": "red"}.get(state, "yellow")
                 console.print(f"[{color}]{plat.upper()} -> {state.upper()}: {res.detail}[/{color}]")
             except Exception as exc:
                 shot = save_screenshot(page, cfg.logs_dir, account.key, plat, "exception")
                 msg = f"{type(exc).__name__}: {exc}"
-                results[plat] = (False, msg)
+                results[plat] = ("failed", msg)
                 if not args.dry_run:
                     mark_platform_result(
                         video,
@@ -572,9 +416,9 @@ def _cmd_run(cfg: AppConfig, args: argparse.Namespace) -> int:
         if archived is not None:
             console.print(f"\n[bold green]Semua 4 platform selesai![/bold green] File diarsipkan ke: [dim]{archived}[/dim]")
         else:
-            console.print("\n[yellow]Sebagian platform belum done — file tetap di queue/ agar bisa retry yang gagal saja.[/yellow]")
+            console.print("\n[yellow]Sebagian platform belum done — file tetap di queue/ agar bisa dilanjut satu per satu.[/yellow]")
 
-    return 0 if all(ok for ok, _ in results.values()) else 1
+    return 0 if all(state == "done" for state, _ in results.values()) else 1
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -608,16 +452,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_val.add_argument("--account", help="detik-live atau ruang-dengar")
     p_val.add_argument("--video", help="Nama file video tertentu")
 
-    p_run = sub.add_parser("run", help="Jalankan upload interaktif ke 4 platform")
+    p_run = sub.add_parser("run", help="Siapkan 1 video ke 1 platform (bot berhenti sebelum klik submit akhir)")
     p_run.add_argument("--account", help="detik-live atau ruang-dengar")
     p_run.add_argument("--video", help="Nama file video di queue/<akun>/")
-    p_run.add_argument("--platforms", help="all atau daftar dipisah koma (youtube,tiktok,instagram,facebook)")
+    p_run.add_argument("--platforms", help="1 platform saja (youtube, tiktok, instagram, atau facebook)")
     p_run.add_argument("--mode", choices=["schedule", "publish", "draft"], help="Mode publikasi")
     p_run.add_argument("--at", help='Waktu schedule "YYYY-MM-DD HH:MM" (WIB)')
-    p_run.add_argument("--dry-run", action="store_true", help="Isi form saja tanpa klik submit akhir")
-    p_run.add_argument("--yes", action="store_true", help="Lewati konfirmasi [y/N] setelah preview")
+    p_run.add_argument("--dry-run", action="store_true", help="Isi form saja tanpa menunggu klik manual / ubah status")
+    p_run.add_argument("--yes", action="store_true", help="Lewati konfirmasi awal sebelum membuka Chrome (tidak pernah auto-submit)")
 
-    p_batch = sub.add_parser("batch", help="Schedule semua video di queue sekaligus dengan jeda cooldown natural")
+    p_batch = sub.add_parser("batch", help="Dinonaktifkan (upload harus satu video & satu platform per perintah)")
     p_batch.add_argument("--account", help="detik-live atau ruang-dengar")
     p_batch.add_argument("--date", help='Tanggal schedule "YYYY-MM-DD" (default: besok)')
     p_batch.add_argument("--slots", help='Daftar jam WIB dipisah koma, mis. "07:30,12:30,19:30"')

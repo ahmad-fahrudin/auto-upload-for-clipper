@@ -20,11 +20,11 @@ from uploader.platforms.base import (
     format_date_en,
     format_date_human,
     format_date_id,
+    handoff_for_manual_submit,
     pause_for_user,
     pause_or_fail_noninteractive,
     save_screenshot,
     wait_for_file_input,
-    wait_until_enabled,
 )
 
 console = Console()
@@ -194,7 +194,7 @@ def _matches_target_time(raw_time: str, dt: datetime) -> bool:
 
 
 def _wait_for_yt_upload_complete(page: Page, timeout_s: int = 420) -> None:
-    """Ensure video upload reaches 100% before leaving the dialog/tab."""
+    """Ensure video upload reaches 100% before handing off to the user."""
     deadline = time.monotonic() + timeout_s
     last_log = 0.0
     while time.monotonic() < deadline:
@@ -208,7 +208,9 @@ def _wait_for_yt_upload_complete(page: Page, timeout_s: int = 420) -> None:
         low = progress.lower()
         if not progress:
             return
-        still_uploading = any(k in low for k in ("mengupload", "uploading")) and "selesai" not in low and "complete" not in low
+        done_markers = ("selesai", "complete", "100%", "pemeriksaan selesai", "checks complete")
+        upload_markers = ("mengupload", "mengunggah", "uploading", "%")
+        still_uploading = any(k in low for k in upload_markers) and not any(k in low for k in done_markers)
         if not still_uploading:
             return
         now = time.monotonic()
@@ -292,13 +294,15 @@ class YouTubeUploader(BaseUploader):
             console.print("[yellow][YouTube][/yellow] Radio 'Made for kids' tidak ketemu otomatis.")
 
         if req.mode == "draft":
-            shot = save_screenshot(page, req.logs_dir, req.account.key, self.platform, "draft_ready")
             if req.dry_run:
+                shot = save_screenshot(page, req.logs_dir, req.account.key, self.platform, "dry_run")
                 return UploadResult(True, f"DRY-RUN draft siap (title {len(title)}/100, desc kosong).", str(shot))
             _wait_for_yt_upload_complete(page)
-            click_first_visible(page, CLOSE_DIALOG_SELECTORS, timeout_ms=6000)
-            page.wait_for_timeout(1500)
-            return UploadResult(True, "Tersimpan sebagai Draft di YouTube Studio.", str(shot))
+            return handoff_for_manual_submit(
+                page, req, self.platform,
+                submit_label="Tutup (Simpan Draft)",
+                summary=f"YouTube mode=draft (title {len(title)}/100)",
+            )
 
         for _ in range(3):
             if click_first_visible(page, NEXT_BTN_SELECTORS, timeout_ms=8000):
@@ -338,19 +342,13 @@ class YouTubeUploader(BaseUploader):
                 str(shot),
             )
 
-        # Pastikan upload 100% selesai sebelum klik Jadwalkan & tutup tab!
+        # Tunggu upload selesai dulu, lalu serahkan ke user (JANGAN klik tombol akhir otomatis!)
         _wait_for_yt_upload_complete(page)
-        done_btn = wait_until_enabled(page, DONE_BTN_SELECTORS, timeout_ms=60_000, label="tombol Jadwalkan/Publish")
-        if done_btn is None:
-            shot = pause_or_fail_noninteractive(
-                page, req, self.platform,
-                "Tombol Publish/Schedule akhir tidak aktif.",
-                tag="manual_submit",
-            )
-            return UploadResult(True, f"Submit dikonfirmasi manual (mode={req.mode}).", str(shot))
-
-        done_btn.click()
-        page.wait_for_timeout(4000)
-        shot = save_screenshot(page, req.logs_dir, req.account.key, self.platform, "done")
+        label = "Jadwalkan / Schedule" if req.mode == "schedule" else "Publikasikan / Publish"
         extra = f" ({schedule_info})" if schedule_info else ""
-        return UploadResult(True, f"Upload YouTube selesai mode={req.mode}{extra}.", str(shot))
+        return handoff_for_manual_submit(
+            page, req, self.platform,
+            submit_label=label,
+            summary=f"YouTube mode={req.mode}{extra}",
+            schedule_info=schedule_info,
+        )

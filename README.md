@@ -24,11 +24,12 @@ Lalu cek sesi login (cukup 1x per akun):
 1. Drop sepasang file hasil clipper ke `queue/detik-live/` atau `queue/ruang-dengar/`:
    - `clip_01_judul.mp4`
    - `clip_01_judul_post.txt` *(berisi `JUDUL`, `CAPTION`, dan opsional `PINNED COMMENT`)*
-2. Jalankan uploader interaktif:
+2. Jalankan uploader interaktif (**wajib 1 video & 1 platform per perintah**):
    ```bash
    /home/fahrudin/clipper/auto-uploads/.venv/bin/auto-upload run
    ```
-   Terminal menanyakan: **Akun**, **Video**, **Platform**, **Mode** (`Schedule` + tanggal/jam WIB, `Publish Now`, atau `Draft`), lalu menampilkan **preview lengkap** (termasuk `PINNED COMMENT` siap salin) dan meminta konfirmasi `[y/N]`.
+   Terminal menanyakan: **Akun**, **1 Video**, **1 Platform**, **Mode** (`Schedule` + tanggal/jam WIB, `Publish Now`, atau `Draft`), lalu menampilkan **preview lengkap** (termasuk `PINNED COMMENT` siap salin) dan meminta konfirmasi `[y/N]`.
+   Bot akan mengupload file, mengisi judul/caption/hashtag dan jadwal schedule, **menunggu upload selesai**, lalu **berhenti di halaman akhir tanpa mengklik tombol Upload/Schedule/Share/Post** supaya kamu yang klik sendiri di jendela Chrome. Setelah itu kembali ke terminal untuk konfirmasi `y` (tandai `done`) atau `N` (tetap `pending`).
 
 ## Perintah Berguna
 
@@ -42,8 +43,10 @@ Lalu cek sesi login (cukup 1x per akun):
 # Tes aman (berhenti sebelum klik submit akhir)
 /home/fahrudin/clipper/auto-uploads/.venv/bin/auto-upload run --dry-run
 
-# Schedule semua klip di queue sekaligus (default jeda natural: 12-25 dtk antar platform, 90-150 dtk antar klip)
-/home/fahrudin/clipper/auto-uploads/.venv/bin/auto-upload batch --account detik-live --date 2026-12-21 --slots "07:30,12:30,19:30"
+# Siapkan 1 video ke 1 platform tertentu (berhenti sebelum klik submit akhir)
+/home/fahrudin/clipper/auto-uploads/.venv/bin/auto-upload run --account detik-live --video clip_01.mp4 --platforms youtube --mode schedule --at "2026-12-22 19:30"
+
+# Catatan: mode `batch` dan `--platforms all` dinonaktifkan agar upload dilakukan satu per satu.
 
 # Salin ulang profil Chrome (tutup Chrome dulu)
 /home/fahrudin/clipper/auto-uploads/.venv/bin/auto-upload import-profile --overwrite

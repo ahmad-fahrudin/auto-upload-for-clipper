@@ -18,10 +18,10 @@ from uploader.platforms.base import (
     fill_contenteditable_with_hashtags,
     first_visible,
     format_date_human,
+    handoff_for_manual_submit,
     pause_or_fail_noninteractive,
     save_screenshot,
     wait_for_file_input,
-    wait_until_enabled,
 )
 
 console = Console()
@@ -204,9 +204,9 @@ def _wait_for_tiktok_upload_complete(page: Page, timeout_s: int = 420) -> None:
         except Exception:
             body_head = ""
         low = body_head.lower()
-        if "uploaded" in low and "uploading" not in low:
+        if any(k in low for k in ("uploaded", "diunggah", "100%")) and not any(k in low for k in ("uploading", "mengunggah")):
             return
-        if "uploading" not in low and "%" not in low:
+        if not any(k in low for k in ("uploading", "mengunggah", "%")):
             return
         now = time.monotonic()
         if now - last_log > 20.0:
@@ -301,49 +301,16 @@ class TikTokUploader(BaseUploader):
 
         _wait_for_tiktok_upload_complete(page)
         if req.mode == "draft":
-            btn_selectors = DRAFT_BTN_SELECTORS
+            label = "Save draft / Simpan draf"
         elif req.mode == "schedule":
-            btn_selectors = SCHEDULE_SUBMIT_SELECTORS
+            label = "Schedule / Jadwalkan"
         else:
-            btn_selectors = POST_BTN_SELECTORS
+            label = "Post / Posting"
 
-        submit_btn = wait_until_enabled(page, btn_selectors, timeout_ms=90_000, label=f"tombol {req.mode} TikTok")
-        if submit_btn is None:
-            shot = pause_or_fail_noninteractive(
-                page, req, self.platform,
-                f"Tombol submit TikTok (mode={req.mode}) tidak aktif.",
-                tag="manual_submit",
-            )
-            return UploadResult(True, f"Submit TikTok dikonfirmasi manual (mode={req.mode}).", str(shot))
-
-        submit_btn.click()
-        page.wait_for_timeout(2000)
-
-        # Handle TikTok "Continue to post?" confirmation modal (copyright check incomplete)
-        # Button label says "Post now" even when Schedule radio is selected!
-        try:
-            continue_btn = page.locator('div[role="dialog"] button:has-text("Post now"), button:has-text("Post now")').first
-            if continue_btn.is_visible(timeout=5000):
-                console.print("[cyan][TikTok][/cyan] Konfirmasi modal 'Continue to post?' → klik 'Post now'...")
-                continue_btn.click()
-                page.wait_for_timeout(4000)
-        except Exception:
-            pass
-
-        # Tunggu toast konfirmasi / redirect keluar dari halaman /upload
-        deadline = time.monotonic() + 25.0
-        while time.monotonic() < deadline:
-            url_now = (page.url or "").lower()
-            if "/tiktokstudio/upload" not in url_now:
-                break
-            try:
-                txt = (page.evaluate("() => document.body.innerText || ''") or "").lower()
-                if any(k in txt for k in ("your video has been scheduled", "scheduled for", "manage your posts", "upload another video")):
-                    break
-            except Exception:
-                pass
-            page.wait_for_timeout(1000)
-
-        shot = save_screenshot(page, req.logs_dir, req.account.key, self.platform, "done")
         extra = f" ({schedule_info})" if schedule_info else ""
-        return UploadResult(True, f"Upload TikTok selesai mode={req.mode}{extra}.", str(shot))
+        return handoff_for_manual_submit(
+            page, req, self.platform,
+            submit_label=label,
+            summary=f"TikTok mode={req.mode}{extra}",
+            schedule_info=schedule_info,
+        )

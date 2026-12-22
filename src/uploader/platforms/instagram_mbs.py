@@ -17,9 +17,8 @@ from uploader.platforms.base import (
     dismiss_autocomplete_popup,
     fill_contenteditable_with_hashtags,
     first_visible,
-    format_date_en,
     format_date_human,
-    format_time_12h,
+    handoff_for_manual_submit,
     pause_or_fail_noninteractive,
     save_screenshot,
     wait_for_file_input,
@@ -304,28 +303,23 @@ class InstagramMBSUploader(BaseUploader):
             extra = f" [{schedule_info}]" if schedule_info else ""
             return UploadResult(True, f"DRY-RUN mode={req.mode}{extra} berhenti sebelum klik submit akhir.", str(shot))
 
-        # Klik tombol submit akhir (untuk Schedule pakai `.last` -> tombol biru kanan bawah, bukan tab atas!)
-        if req.mode == "schedule":
-            submit_btn = page.get_by_role("button", name="Schedule", exact=True).last
-        elif req.mode == "draft":
+        # Pastikan upload selesai dulu, lalu berhenti di halaman Share/Schedule (JANGAN klik submit akhir otomatis!)
+        if req.mode == "draft":
             try:
                 page.get_by_role("button", name="Save as draft", exact=True).first.click(timeout=6000)
+                page.wait_for_timeout(800)
             except Exception:
                 pass
-            submit_btn = wait_until_enabled(page, DRAFT_BTN_SELECTORS, timeout_ms=60_000, label="tombol draft IG")
+            label = "Save as draft"
+        elif req.mode == "schedule":
+            label = "Schedule"
         else:
-            submit_btn = wait_until_enabled(page, PUBLISH_BTN_SELECTORS, timeout_ms=60_000, label="tombol Share IG")
+            label = "Share"
 
-        if submit_btn is None:
-            shot = pause_or_fail_noninteractive(
-                page, req, self.platform,
-                f"Tombol akhir Instagram Reels (mode={req.mode}) tidak aktif.",
-                tag="manual_submit",
-            )
-            return UploadResult(True, f"Submit IG Reels dikonfirmasi manual (mode={req.mode}).", str(shot))
-
-        submit_btn.click()
-        page.wait_for_timeout(4500)
-        shot = save_screenshot(page, req.logs_dir, req.account.key, self.platform, "done")
         extra = f" ({schedule_info})" if schedule_info else ""
-        return UploadResult(True, f"Upload Instagram Reels (MBS) selesai mode={req.mode}{extra}.", str(shot))
+        return handoff_for_manual_submit(
+            page, req, self.platform,
+            submit_label=label,
+            summary=f"Instagram Reels (MBS) mode={req.mode}{extra}",
+            schedule_info=schedule_info,
+        )
