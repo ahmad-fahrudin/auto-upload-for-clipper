@@ -121,7 +121,10 @@ def open_account_browser(
         try:
             yield context
         finally:
-            context.close()
+            try:
+                context.close()
+            except Exception:
+                pass
 
 
 def run_login_session(account: AccountConfig, *, browser_channel: str = "chrome") -> None:

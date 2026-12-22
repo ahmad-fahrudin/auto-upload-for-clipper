@@ -370,15 +370,30 @@ def _cmd_batch(cfg: AppConfig, args: argparse.Namespace) -> int:
 
 def _wait_until_browser_closed(ctx: Any) -> None:
     """Keep Chrome open until the user closes all tabs/windows themselves."""
+    closed = False
+
+    def _on_close(*_args: Any) -> None:
+        nonlocal closed
+        closed = True
+
     try:
-        while True:
+        ctx.on("close", _on_close)
+    except Exception:
+        pass
+
+    try:
+        while not closed:
             try:
                 open_pages = [p for p in ctx.pages if not p.is_closed()]
-                if not open_pages:
-                    return
             except Exception:
                 return
-            time.sleep(1.0)
+            if not open_pages:
+                return
+            try:
+                # wait_for_timeout memproses event loop Playwright (time.sleep tidak mendeteksi Chrome ditutup)
+                open_pages[0].wait_for_timeout(500)
+            except Exception:
+                continue
     except KeyboardInterrupt:
         console.print("\n[yellow]Terminal dihentikan (Ctrl+C).[/yellow]")
 
@@ -492,14 +507,15 @@ def _cmd_run(cfg: AppConfig, args: argparse.Namespace) -> int:
             Panel(
                 "Tugas bot selesai! Semua tab yang dipilih sudah dibuka dan diisi.\n"
                 "Bot [bold]TIDAK menunggu upload[/bold] dan [bold]TIDAK menutup Chrome[/bold].\n"
-                "Silakan cek progres upload & klik tombol akhir sendiri di tiap tab, lalu [bold]tutup jendela Chrome[/bold] jika sudah selesai semua.",
+                "Silakan cek progres upload & klik tombol akhir sendiri di tiap tab, lalu [bold]tutup jendela Chrome[/bold] jika sudah selesai semua.\n"
+                "[dim](Setelah Chrome ditutup, terminal akan menanyakan apakah video dipindahkan ke uploaded/.)[/dim]",
                 title="Chrome Dibiarkan Terbuka",
                 border_style="green",
             )
         )
         _wait_until_browser_closed(ctx)
 
-    # Catat error nyata saja ke status.json; lalu konfirmasi selesai & pindahkan dari queue/ ke uploaded/
+    # Catat error nyata saja ke status.json; lalu tanya langsung pindah ke uploaded/ atau tidak
     if not args.dry_run:
         sched_iso = scheduled_at.isoformat(timespec="minutes") if scheduled_at else None
         for plat, (state, detail, shot) in results.items():
@@ -515,17 +531,10 @@ def _cmd_run(cfg: AppConfig, args: argparse.Namespace) -> int:
                 )
 
         if sys.stdin.isatty():
-            plat_label = ", ".join(platforms)
-            action = _prompt_choice(
-                f"Selesai upload {video.name}?",
-                [
-                    ("finish_move", f"Selesai semua & pindahkan ke uploaded/ (tandai {plat_label} done)"),
-                    ("mark_only", f"Tandai {plat_label} done saja (tetap di queue/ jika belum 4/4)"),
-                    ("keep", "Belum selesai — biarkan tetap di queue/"),
-                ],
-                default_idx=1,
-            )
-            if action in ("finish_move", "mark_only"):
+            ans = input(
+                f"\nPindahkan '{video.name}' dari queue/ ke uploaded/ sekarang? [y/N]: "
+            ).strip().lower()
+            if ans in ("y", "ya", "yes"):
                 for plat in platforms:
                     _, detail, shot = results.get(plat, ("ready", "", None))
                     mark_platform_result(
@@ -537,25 +546,12 @@ def _cmd_run(cfg: AppConfig, args: argparse.Namespace) -> int:
                         detail=detail,
                         screenshot=shot,
                     )
-
-            if action == "finish_move":
                 archived = archive_video(video, account.uploaded_dir)
                 console.print(
-                    f"\n[bold green]Selesai![/bold green] File dipindahkan dari queue/ ke: [dim]{archived}[/dim]"
+                    f"[bold green]Selesai![/bold green] Video & file pendukung dipindahkan ke: [dim]{archived}[/dim]"
                 )
-            elif action == "mark_only":
-                if cfg.defaults.get("archive_after_all_done", True):
-                    archived = archive_if_complete(video, account.uploaded_dir, required_platforms=PLATFORMS)
-                    if archived is not None:
-                        console.print(
-                            f"\n[bold green]Semua 4 platform selesai![/bold green] File diarsipkan ke: [dim]{archived}[/dim]"
-                        )
-                    else:
-                        console.print(
-                            "\n[yellow]Sebagian platform belum done — file tetap di queue/ agar bisa dilanjut nanti.[/yellow]"
-                        )
             else:
-                console.print("\n[yellow]File tetap di queue/ agar bisa dilanjut nanti.[/yellow]")
+                console.print("[yellow]Video tetap di queue/ (tidak dipindahkan).[/yellow]")
         elif cfg.defaults.get("archive_after_all_done", True):
             archived = archive_if_complete(video, account.uploaded_dir, required_platforms=PLATFORMS)
             if archived is not None:

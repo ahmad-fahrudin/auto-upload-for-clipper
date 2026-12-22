@@ -160,25 +160,53 @@ def _wait_for_mbs_upload_complete(page: Page, timeout_s: int = 420) -> None:
         page.wait_for_timeout(2000)
 
 
-def _advance_mbs_to_share(page: Page, *, timeout_ms: int = 4000) -> bool:
-    """Try advancing Create -> Edit -> Share quickly without blocking on slow upload."""
-    for step_name in ("Edit", "Share"):
+def _is_on_mbs_share_step(page: Page, timeout_ms: int = 1200) -> bool:
+    """Return True when the MBS Create reel wizard is actually on the Share step."""
+    for name in ("Schedule", "Share", "Save as draft"):
+        try:
+            btn = page.get_by_role("button", name=name, exact=True).first
+            if btn.is_visible(timeout=timeout_ms):
+                return True
+        except Exception:
+            continue
+    return first_visible(page, SCHEDULE_OPTION_SELECTORS, timeout_ms=timeout_ms) is not None
+
+
+def _wait_enabled_next_mbs(page: Page, timeout_ms: int = 6000):
+    deadline = time.monotonic() + (timeout_ms / 1000.0)
+    while time.monotonic() < deadline:
         try:
             nb = page.get_by_role("button", name="Next", exact=True).last
-            if nb.count() == 0:
-                nb = first_visible(page, NEXT_BTN_SELECTORS, timeout_ms=timeout_ms)
-            if nb is None or not nb.is_visible(timeout=timeout_ms) or is_locator_disabled(nb):
-                return False
-            nb.click(timeout=timeout_ms)
-            page.wait_for_timeout(1800)
+            if nb.count() > 0 and nb.is_visible(timeout=250) and not is_locator_disabled(nb):
+                return nb
         except Exception:
-            return False
-    return True
+            pass
+        nb2 = first_visible(page, NEXT_BTN_SELECTORS, timeout_ms=300)
+        if nb2 is not None and not is_locator_disabled(nb2):
+            return nb2
+        page.wait_for_timeout(300)
+    return None
+
+
+def _advance_mbs_to_share(page: Page, *, timeout_ms: int = 8000) -> bool:
+    """Advance Create -> Edit -> Share and verify the Share step actually mounted."""
+    for _ in range(4):
+        if _is_on_mbs_share_step(page, timeout_ms=800):
+            return True
+        nb = _wait_enabled_next_mbs(page, timeout_ms=timeout_ms)
+        if nb is None:
+            return _is_on_mbs_share_step(page, timeout_ms=1000)
+        try:
+            nb.click(timeout=timeout_ms)
+        except Exception:
+            return _is_on_mbs_share_step(page, timeout_ms=1000)
+        page.wait_for_timeout(2000)
+    return _is_on_mbs_share_step(page, timeout_ms=3000)
 
 
 def _set_mbs_schedule(page: Page, dt: datetime) -> tuple[bool, str]:
     """Set verified MBS Share-step Schedule fields (dd/mm/yyyy + 24h spinbutton hours/minutes)."""
-    date_inp = page.locator('input[placeholder="dd/mm/yyyy"], input[placeholder*="mm/" i]').first
+    date_inp = page.locator('input[placeholder="dd/mm/yyyy"], input[placeholder*="mm/" i], input[placeholder*="yyyy" i]').first
     hr_inp = page.locator('input[role="spinbutton"][aria-label="hours"], input[aria-label*="hours" i], input[aria-label*="jam" i]').first
     mn_inp = page.locator('input[role="spinbutton"][aria-label="minutes"], input[aria-label*="minutes" i], input[aria-label*="menit" i]').first
 

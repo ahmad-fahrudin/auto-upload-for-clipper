@@ -21,9 +21,11 @@ from uploader.platforms.base import (
     format_date_en,
     format_date_human,
     format_time_12h,
+    is_locator_disabled,
     pause_or_fail_noninteractive,
     save_screenshot,
     wait_for_file_input,
+    wait_until_enabled,
 )
 
 console = Console()
@@ -46,6 +48,8 @@ FB_ADD_VIDEO_SELECTORS = [
     'button:has-text("Tambahkan video")',
     'div[role="button"]:has-text("Upload video")',
     'div[role="button"]:has-text("Unggah video")',
+    'span:text-is("Add video")',
+    'span:text-is("Tambahkan video")',
 ]
 FB_NEXT_BTN_SELECTORS = [
     'div[role="button"]:has-text("Next")',
@@ -96,6 +100,19 @@ FB_FINAL_SCHEDULE_SELECTORS = [
 ]
 
 
+def _is_fb_video_attached(page: Page) -> bool:
+    """Return True once the Create reel dropzone is gone or a video preview/progress is visible."""
+    try:
+        body_txt = (page.evaluate("() => document.body.innerText || ''") or "").lower()
+    except Exception:
+        return False
+    if "upload a video in order to see a preview here" in body_txt:
+        return False
+    if "add video" in body_txt and "or drag and drop" in body_txt:
+        return False
+    return True
+
+
 def _upload_video_fb(page: Page, req: UploadRequest, platform: str) -> bool:
     if "professional_dashboard" in (page.url or ""):
         create_btn = first_visible(page, FB_CREATE_REEL_SELECTORS, timeout_ms=15000)
@@ -104,31 +121,53 @@ def _upload_video_fb(page: Page, req: UploadRequest, platform: str) -> bool:
                 with page.expect_file_chooser(timeout=4000) as fc_info:
                     create_btn.click()
                 fc_info.value.set_files(str(req.video_path))
-                return True
+                page.wait_for_timeout(1500)
+                if _is_fb_video_attached(page):
+                    return True
             except Exception:
                 page.wait_for_timeout(2500)
 
-    file_input = wait_for_file_input(page, timeout_ms=8000)
-    if file_input is not None:
-        file_input.set_input_files(str(req.video_path))
-        return True
-
-    add_btn = first_visible(page, FB_ADD_VIDEO_SELECTORS, timeout_ms=25000)
+    # 1. Utamakan klik tombol "Add video" (file chooser resmi milik Create reel)
+    add_btn = first_visible(page, FB_ADD_VIDEO_SELECTORS, timeout_ms=12000)
     if add_btn is not None:
         try:
             with page.expect_file_chooser(timeout=12000) as fc_info:
                 add_btn.click()
             fc_info.value.set_files(str(req.video_path))
-            return True
+            page.wait_for_timeout(2000)
+            if _is_fb_video_attached(page):
+                return True
         except Exception as exc:
-            console.print(f"[yellow][Facebook Reels][/yellow] File chooser gagal ({exc}).")
+            console.print(f"[yellow][Facebook Reels][/yellow] File chooser Add video gagal ({exc}), coba input video...")
 
-    pause_or_fail_noninteractive(
-        page, req, platform,
-        f"Pilih video Facebook Reels manual tidak tersedia: {req.video_path}.",
-        tag="manual_file_pick",
-    )
-    return True
+    # 2. Cari input[type="file"] khusus video (hindari input foto/avatar tersembunyi di DOM)
+    video_inputs = page.locator('input[type="file"][accept*="video"]')
+    try:
+        cnt = video_inputs.count()
+        for idx in range(cnt - 1, -1, -1):
+            try:
+                video_inputs.nth(idx).set_input_files(str(req.video_path))
+                page.wait_for_timeout(2000)
+                if _is_fb_video_attached(page):
+                    return True
+            except Exception:
+                continue
+    except Exception:
+        pass
+
+    # 3. Fallback terakhir: generic input[type="file"]
+    file_input = wait_for_file_input(page, timeout_ms=6000)
+    if file_input is not None:
+        try:
+            file_input.set_input_files(str(req.video_path))
+            page.wait_for_timeout(2000)
+            if _is_fb_video_attached(page):
+                return True
+        except Exception:
+            pass
+
+    console.print("[yellow][Facebook Reels][/yellow] Video belum terdeteksi masuk otomatis di dropzone.")
+    return False
 
 
 def _fill_caption_fb(page: Page, caption: str) -> bool:
@@ -245,8 +284,8 @@ class FacebookReelsUploader(BaseUploader):
         check_login_or_challenge(page, req, self.platform)
 
         console.print(f"[cyan][Facebook Reels][/cyan] Upload file: [dim]{req.video_path.name}[/dim]")
-        _upload_video_fb(page, req, self.platform)
-        page.wait_for_timeout(5000)
+        video_attached = _upload_video_fb(page, req, self.platform)
+        page.wait_for_timeout(3000)
 
         caption_filled = False
         for _ in range(3):
@@ -256,7 +295,9 @@ class FacebookReelsUploader(BaseUploader):
                     save_screenshot(page, req.logs_dir, req.account.key, self.platform, "caption_check")
                     console.print("[cyan][Facebook Reels][/cyan] Caption & hashtag diisi.")
                     break
-            if click_first_visible(page, FB_NEXT_BTN_SELECTORS, timeout_ms=6000):
+            next_btn = first_visible(page, FB_NEXT_BTN_SELECTORS, timeout_ms=4000)
+            if next_btn is not None and not is_locator_disabled(next_btn):
+                next_btn.click(timeout=8000)
                 page.wait_for_timeout(1800)
             else:
                 break
@@ -275,9 +316,30 @@ class FacebookReelsUploader(BaseUploader):
             shot = save_screenshot(page, req.logs_dir, req.account.key, self.platform, "dry_run")
             return UploadResult(True, f"DRY-RUN mode={req.mode} berhenti di Edit.", str(shot))
 
-        # Maju dari layar Edit -> Settings
-        if click_first_visible(page, FB_NEXT_BTN_SELECTORS, timeout_ms=8000):
-            page.wait_for_timeout(2000)
+        # Maju dari layar Edit -> Settings (hanya klik jika tombol Next aktif; jangan timeout 30s)
+        next_btn = wait_until_enabled(
+            page,
+            FB_NEXT_BTN_SELECTORS,
+            timeout_ms=20000 if video_attached else 4000,
+            label="tombol Next Facebook Reels",
+        )
+        if next_btn is None:
+            sched_note = (
+                f" (target: {format_date_human(req.scheduled_at)} WIB)"
+                if (req.mode == "schedule" and req.scheduled_at)
+                else ""
+            )
+            reason = "video belum terpasang di Add video" if not _is_fb_video_attached(page) else "tombol Next masih nonaktif"
+            return finish_ready_tab(
+                page, req, self.platform,
+                submit_label="Add video / Next → Schedule" if req.mode == "schedule" else "Add video / Next → Post",
+                summary=f"Facebook Reels caption terisi ({reason}){sched_note}",
+                schedule_info="",
+                partial=True,
+            )
+
+        next_btn.click(timeout=8000)
+        page.wait_for_timeout(2000)
 
         schedule_info = ""
         if req.mode == "schedule":
